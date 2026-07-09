@@ -6,6 +6,7 @@ import io
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from collections.abc import Sequence as GenericSequence
+from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from typing import Any, Final, cast
 
@@ -68,6 +69,56 @@ from vllm.utils.collection_utils import as_list
 from vllm.utils.mistral import is_mistral_tool_parser
 
 logger = init_logger(__name__)
+
+# Thread pool executor for async JSON serialization to avoid blocking event loop
+_json_executor: ThreadPoolExecutor | None = None
+
+
+def _get_json_executor() -> ThreadPoolExecutor:
+    """Get or create a thread pool executor for JSON serialization.
+
+    This executor offloads JSON serialization to worker threads, preventing
+    the FastAPI event loop from blocking during Pydantic model_dump_json calls.
+    This is especially critical for streaming responses with high-resolution
+    multimodal inputs.
+    """
+    global _json_executor
+    if _json_executor is None:
+        _json_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="vllm-json")
+    return _json_executor
+
+
+async def _async_model_dump_json(
+    model: Any,
+    *,
+    exclude_unset: bool = False,
+    exclude_none: bool = False,
+) -> str:
+    """Asynchronously serialize a Pydantic model to JSON.
+
+    Offloads the synchronous JSON serialization to a thread pool to prevent
+    blocking the event loop during stream processing.
+
+    Args:
+        model: Pydantic model to serialize
+        exclude_unset: Whether to exclude unset fields
+        exclude_none: Whether to exclude None fields
+
+    Returns:
+        JSON string representation of the model
+    """
+    loop = asyncio.get_event_loop()
+    executor = _get_json_executor()
+
+    # Create a partial function to serialize the model
+    def _serialize() -> str:
+        return model.model_dump_json(
+            exclude_unset=exclude_unset,
+            exclude_none=exclude_none,
+        )
+
+    # Run serialization in thread pool without blocking event loop
+    return await loop.run_in_executor(executor, _serialize)
 
 
 def _get_mm_token_counts(engine_input: EngineInput) -> dict[str, int]:
@@ -522,7 +573,7 @@ class OpenAIServingChat(GenerateBaseServing):
                                 total_tokens=num_prompt_tokens,
                             )
 
-                        data = chunk.model_dump_json(exclude_unset=True)
+                        data = await _async_model_dump_json(chunk, exclude_unset=True)
                         yield f"data: {data}\n\n"
 
                     # Send response to echo the input portion of the
@@ -558,7 +609,7 @@ class OpenAIServingChat(GenerateBaseServing):
                                         total_tokens=num_prompt_tokens,
                                     )
 
-                                data = chunk.model_dump_json(exclude_unset=True)
+                                data = await _async_model_dump_json(chunk, exclude_unset=True)
                                 yield f"data: {data}\n\n"
                     first_iteration = False
 
@@ -740,7 +791,7 @@ class OpenAIServingChat(GenerateBaseServing):
                             total_tokens=num_prompt_tokens + completion_tokens,
                         )
 
-                    data = chunk.model_dump_json(exclude_unset=True)
+                    data = await _async_model_dump_json(chunk, exclude_unset=True)
                     yield f"data: {data}\n\n"
 
             # once the final token is handled, if stream_options.include_usage
@@ -783,8 +834,10 @@ class OpenAIServingChat(GenerateBaseServing):
                     system_fingerprint=self.system_fingerprint,
                     metrics=stream_per_request_metrics,
                 )
-                final_usage_data = final_usage_chunk.model_dump_json(
-                    exclude_unset=True, exclude_none=True
+                final_usage_data = await _async_model_dump_json(
+                    final_usage_chunk,
+                    exclude_unset=True,
+                    exclude_none=True,
                 )
                 yield f"data: {final_usage_data}\n\n"
 
