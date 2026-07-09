@@ -147,13 +147,21 @@ def get_memory_node_info(node_id: int = 0) -> MemoryNodeInfo:
             meminfo[key] = value
 
     total_memory = meminfo["MemTotal"]
-    free_memory = meminfo["MemFree"]
-    active_file_memory = meminfo["Active(file)"]
-    inactive_file_memory = meminfo["Inactive(file)"]
-    reclaimable_memory = meminfo["SReclaimable"]
-    available_memory = (
-        free_memory + active_file_memory + inactive_file_memory + reclaimable_memory
-    )
+    # Use MemAvailable if present (kernel 3.14+), which accounts for
+    # reclaimable memory and is more accurate than manually reconstructing
+    # from MemFree and file cache. This is especially important on UMA
+    # systems where the manual calculation may be inaccurate.
+    if "MemAvailable" in meminfo:
+        available_memory = meminfo["MemAvailable"]
+    else:
+        # Fallback for older kernels without MemAvailable
+        free_memory = meminfo["MemFree"]
+        active_file_memory = meminfo["Active(file)"]
+        inactive_file_memory = meminfo["Inactive(file)"]
+        reclaimable_memory = meminfo["SReclaimable"]
+        available_memory = (
+            free_memory + active_file_memory + inactive_file_memory + reclaimable_memory
+        )
 
     # Honor cgroup memory limit (containers / k8s pods). NUMA meminfo
     # reflects host-wide numbers; without this, gpu_memory_utilization
