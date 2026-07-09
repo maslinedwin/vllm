@@ -5,7 +5,6 @@
 import torch
 from compressed_tensors import CompressionFormat
 from compressed_tensors.quantization import (
-    ActivationOrdering,
     QuantizationStrategy,
     QuantizationType,
 )
@@ -98,8 +97,7 @@ class CompressedTensorsMoEMethod(FusedMoEMethodBase):
             # Prefer to use the MarlinMoE kernel when it is supported.
             is_actorder = (
                 weight_quant.strategy == QuantizationStrategy.GROUP
-                and weight_quant.actorder
-                in (ActivationOrdering.GROUP, ActivationOrdering.DYNAMIC)
+                and weight_quant.actorder == "dynamic"
             )
             if (
                 not check_moe_marlin_supports_layer(
@@ -109,7 +107,7 @@ class CompressedTensorsMoEMethod(FusedMoEMethodBase):
             ):
                 if is_actorder:
                     raise ValueError(
-                        "WNA16MoE is not supported with actorder=group/dynamic."
+                        "WNA16MoE is not supported with actorder=dynamic."
                     )
 
                 # Native ROCm HIP kernels (RDNA3, etc.)

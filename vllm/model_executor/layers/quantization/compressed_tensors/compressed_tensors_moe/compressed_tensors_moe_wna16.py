@@ -45,8 +45,6 @@ class CompressedTensorsWNA16MoEMethod(CompressedTensorsMoEMethod):
         # channelwise is not supported by this kernel
         assert weight_quant.strategy == "group"
         self.group_size = weight_quant.group_size
-        # grouped actorder isn't supported by this kernel
-        assert weight_quant.actorder != "group"
         assert weight_quant.symmetric, (
             "Only symmetric quantization is supported for MoE"
         )

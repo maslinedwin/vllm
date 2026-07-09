@@ -189,18 +189,12 @@ class CompressedTensorsWNA16MarlinMoEMethod(CompressedTensorsMoEMethod):
     ) -> tuple[bool, int, bool]:
         """Decide how to shard w2 group scales across TP for WNA16 Marlin MoE.
 
-        Only ``actorder="group"`` permutes activations by ``g_idx`` at runtime
-        and therefore needs the full-K (unsharded) w2 scales plus ``is_k_full``.
         ``actorder="weight"``/``"static"`` (and ``None``) reorder weights at
         quantization time, so scales shard normally per TP rank.
         """
-        load_full_w2 = (actorder == "group") and group_size != -1
-        w2_scales_size = (
-            intermediate_size_full if load_full_w2 else intermediate_size_per_partition
-        )
-        is_k_full = (actorder != "group") or (
-            intermediate_size_per_partition == intermediate_size_full
-        )
+        load_full_w2 = False
+        w2_scales_size = intermediate_size_per_partition
+        is_k_full = True
         return load_full_w2, w2_scales_size, is_k_full
 
     def create_weights(

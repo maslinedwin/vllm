@@ -105,8 +105,6 @@ class CompressedTensorsW4A16FlydslMoEMethod(CompressedTensorsMoEMethod):
         assert weight_quant.strategy == "group"
         assert weight_quant.group_size == 32
         self.group_size = weight_quant.group_size
-        # grouped actorder isn't supported by this kernel
-        assert weight_quant.actorder != "group"
         assert weight_quant.symmetric, (
             "Only symmetric quantization is supported for MoE"
         )
