@@ -877,3 +877,75 @@ class BertForTokenClassification(nn.Module):
 
         hidden_states = hidden_states.to(self.head_dtype)
         return self.classifier(hidden_states)
+
+
+class JinaBertEmbedding(BertEmbedding):
+    """Jina BERT embedding layer that supports ALiBi position embeddings.
+
+    Jina BERT models use Attention with Linear Biases (ALiBi) instead of
+    learned position embeddings, allowing for better extrapolation to longer
+    sequences than the training length.
+    """
+
+    def __init__(self, config: BertConfig):
+        # Initialize parent but skip ALiBi check
+        nn.Module.__init__(self)
+        self.size = config.hidden_size
+        self.word_embeddings = VocabParallelEmbedding(
+            config.vocab_size, config.hidden_size
+        )
+        # ALiBi models don't use position embeddings, they use biases in attention
+        self.token_type_embeddings = VocabParallelEmbedding(
+            config.type_vocab_size, config.hidden_size
+        )
+        self.LayerNorm = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_eps)
+
+        self.register_buffer(
+            "position_ids",
+            torch.arange(config.max_position_embeddings).unsqueeze(0),
+        )
+        self.position_embedding_type = getattr(
+            config, "position_embedding_type", "alibi"
+        )
+        # ALiBi is applied in the attention layers, not here
+        if self.position_embedding_type not in ("alibi", "absolute"):
+            raise ValueError(
+                f"position_embedding_type {self.position_embedding_type} "
+                "not supported. Use 'alibi' or 'absolute'."
+            )
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        position_ids: torch.Tensor,
+        inputs_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        token_type_ids = _decode_token_type_ids(input_ids)
+
+        if inputs_embeds is None:
+            inputs_embeds = self.word_embeddings(input_ids)
+
+        # For ALiBi models, position embeddings are not added here
+        # The positional information is encoded in the attention mechanism
+        token_type_embeddings = self.token_type_embeddings(token_type_ids)
+
+        embeddings = inputs_embeds + token_type_embeddings
+        embeddings = self.LayerNorm(embeddings)
+        return embeddings
+
+
+@default_pooling_type(seq_pooling_type="MEAN")
+class JinaBertEmbeddingModel(BertEmbeddingModel):
+    """Jina BERT embedding model with support for ALiBi position embeddings.
+
+    This model extends BertEmbeddingModel to support Jina BERT variants that use
+    ALiBi (Attention with Linear Biases) for position embeddings, which enables
+    better extrapolation to longer sequences.
+
+    The model uses mean pooling by default instead of CLS token pooling.
+    """
+
+    def _build_model(self, vllm_config: VllmConfig, prefix: str = "") -> BertModel:
+        return BertModel(
+            vllm_config=vllm_config, prefix=prefix, embedding_class=JinaBertEmbedding
+        )

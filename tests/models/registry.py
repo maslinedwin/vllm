@@ -585,6 +585,10 @@ _EMBEDDING_EXAMPLE_MODELS = {
         trust_remote_code=True,
         hf_overrides={"architectures": ["GteNewModel"]},
     ),
+    "JinaBertForMaskedLM": _HfExamplesInfo(
+        "jinaai/jina-embeddings-v2-small-en",
+        trust_remote_code=True,
+    ),
     "JinaEmbeddingsV5Model": _HfExamplesInfo(
         "jinaai/jina-embeddings-v5-text-small",
         trust_remote_code=True,
